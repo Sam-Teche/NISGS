@@ -192,34 +192,47 @@ router.post("/bulk", adminMiddleware, async (req: Request, res: Response) => {
 
     for (const m of materials) {
       try {
-        const fileUrl = String(m.fileUrl || "").trim();
-        const courseCode = String(m.courseCode || "")
-          .trim()
-          .toUpperCase();
-        const courseTitle = String(m.courseTitle || "").trim();
+        const rawUrl = String(m.fileUrl || m.driveUrl || "").trim();
         const part = Number(m.part);
-        const type = String(m.type || "").trim();
-        const fileName = String(m.fileName || `${courseCode}.pdf`).trim();
+        const code = String(m.courseCode || "")
+          .replace(/\s+/g, "")
+          .toUpperCase();
 
-        if (!fileUrl || !courseCode || !courseTitle || !part || !type) {
+        if (!rawUrl || !part) {
           results.errors.push(
-            `Skipped — missing fields: ${courseCode || "unknown"}`,
+            `Skipped ${code || m.fileName || "unknown"}: missing ${!rawUrl ? "link" : "part"}`,
           );
           results.skipped++;
           continue;
         }
+
+        // Turn a Drive "view" link into a direct file link
+        const id = rawUrl.match(/drive\.google\.com\/file\/d\/([\w-]+)/)?.[1];
+        const fileUrl = id
+          ? `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`
+          : rawUrl;
+
+        const courseCode = code || "GENERAL";
+        const fileName = String(m.fileName || `${courseCode}.pdf`).trim();
+        const courseTitle =
+          String(m.courseTitle || "").trim() ||
+          fileName.replace(/\.[^.]+$/, "");
+        const year = String(m.year || "").trim() || undefined;
+        const type =
+          String(m.type || "").trim() ||
+          (year ? "past_question" : "lecture_note");
 
         await Material.create({
           type,
           courseCode,
           courseTitle,
           part,
-          year: m.year || undefined,
+          year,
           fileUrl,
           downloadUrl: fileUrl,
           fileName,
           fileSize: 0,
-          storagePath: null, // no Supabase path — URL-based entry
+          storagePath: null,
           downloads: 0,
         });
 
@@ -269,10 +282,10 @@ router.get(
       // ── Legacy Google Drive file: proxy through server ──
       const https = require("https") as typeof import("https");
       const url = material.fileUrl;
+      const ext = material.fileName?.split(".").pop() || "pdf";
       const fileName = safeFileName(
-        `${material.courseCode}_${material.courseTitle}.pdf`,
-      );
-
+        `${material.courseCode}_${material.courseTitle}.${ext}`,
+      );  
       const request = https.get(url, (stream) => {
         if (stream.statusCode !== 200) {
           res
@@ -282,7 +295,7 @@ router.get(
           return;
         }
 
-        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader("Content-Type", getMimeType(fileName));
         res.setHeader("Access-Control-Allow-Origin", "*");
         res.setHeader(
           "Content-Disposition",

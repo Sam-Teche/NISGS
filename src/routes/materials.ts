@@ -237,6 +237,9 @@ router.post("/bulk", adminMiddleware, async (req: Request, res: Response) => {
         });
 
         results.added++;
+        console.log(
+          `Added ${results.added}/${materials.length}: ${courseCode} - ${fileName}`,
+        );
       } catch (err: any) {
         results.errors.push(
           `Error for ${m.courseCode || "unknown"}: ${err.message}`,
@@ -244,6 +247,11 @@ router.post("/bulk", adminMiddleware, async (req: Request, res: Response) => {
         results.skipped++;
       }
     }
+
+    console.log(
+      `Bulk upload done: ${results.added} added, ${results.skipped} skipped.`,
+      results.errors,
+    );
 
     res.status(201).json({
       message: `${results.added} material(s) added, ${results.skipped} skipped.`,

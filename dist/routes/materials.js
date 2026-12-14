@@ -166,39 +166,50 @@ router.post("/bulk", auth_1.adminMiddleware, async (req, res) => {
         const results = { added: 0, skipped: 0, errors: [] };
         for (const m of materials) {
             try {
-                const fileUrl = String(m.fileUrl || "").trim();
-                const courseCode = String(m.courseCode || "")
-                    .trim()
-                    .toUpperCase();
-                const courseTitle = String(m.courseTitle || "").trim();
+                const rawUrl = String(m.fileUrl || m.driveUrl || "").trim();
                 const part = Number(m.part);
-                const type = String(m.type || "").trim();
-                const fileName = String(m.fileName || `${courseCode}.pdf`).trim();
-                if (!fileUrl || !courseCode || !courseTitle || !part || !type) {
-                    results.errors.push(`Skipped — missing fields: ${courseCode || "unknown"}`);
+                const code = String(m.courseCode || "")
+                    .replace(/\s+/g, "")
+                    .toUpperCase();
+                if (!rawUrl || !part) {
+                    results.errors.push(`Skipped ${code || m.fileName || "unknown"}: missing ${!rawUrl ? "link" : "part"}`);
                     results.skipped++;
                     continue;
                 }
+                // Turn a Drive "view" link into a direct file link
+                const id = rawUrl.match(/drive\.google\.com\/file\/d\/([\w-]+)/)?.[1];
+                const fileUrl = id
+                    ? `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`
+                    : rawUrl;
+                const courseCode = code || "GENERAL";
+                const fileName = String(m.fileName || `${courseCode}.pdf`).trim();
+                const courseTitle = String(m.courseTitle || "").trim() ||
+                    fileName.replace(/\.[^.]+$/, "");
+                const year = String(m.year || "").trim() || undefined;
+                const type = String(m.type || "").trim() ||
+                    (year ? "past_question" : "lecture_note");
                 await Material_1.default.create({
                     type,
                     courseCode,
                     courseTitle,
                     part,
-                    year: m.year || undefined,
+                    year,
                     fileUrl,
                     downloadUrl: fileUrl,
                     fileName,
                     fileSize: 0,
-                    storagePath: null, // no Supabase path — URL-based entry
+                    storagePath: null,
                     downloads: 0,
                 });
                 results.added++;
+                console.log(`Added ${results.added}/${materials.length}: ${courseCode} - ${fileName}`);
             }
             catch (err) {
                 results.errors.push(`Error for ${m.courseCode || "unknown"}: ${err.message}`);
                 results.skipped++;
             }
         }
+        console.log(`Bulk upload done: ${results.added} added, ${results.skipped} skipped.`, results.errors);
         res.status(201).json({
             message: `${results.added} material(s) added, ${results.skipped} skipped.`,
             ...results,
@@ -229,7 +240,8 @@ router.get("/:id/file", auth_1.studentMiddleware, async (req, res) => {
         // ── Legacy Google Drive file: proxy through server ──
         const https = require("https");
         const url = material.fileUrl;
-        const fileName = safeFileName(`${material.courseCode}_${material.courseTitle}.pdf`);
+        const ext = material.fileName?.split(".").pop() || "pdf";
+        const fileName = safeFileName(`${material.courseCode}_${material.courseTitle}.${ext}`);
         const request = https.get(url, (stream) => {
             if (stream.statusCode !== 200) {
                 res
@@ -238,7 +250,7 @@ router.get("/:id/file", auth_1.studentMiddleware, async (req, res) => {
                 stream.resume();
                 return;
             }
-            res.setHeader("Content-Type", "application/pdf");
+            res.setHeader("Content-Type", getMimeType(fileName));
             res.setHeader("Access-Control-Allow-Origin", "*");
             res.setHeader("Content-Disposition", isDownload ? `attachment; filename="${fileName}"` : "inline");
             if (stream.headers["content-length"])

@@ -35,15 +35,29 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 const mongoose_1 = __importStar(require("mongoose"));
 const StudentSchema = new mongoose_1.Schema({
-    matricNumber: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    matricNumber: {
+        type: String,
+        required: true,
+        unique: true,
+        uppercase: true,
+        trim: true,
+    },
     surname: { type: String, required: true, trim: true },
     firstName: { type: String, required: true, trim: true },
     email: { type: String, required: true, trim: true, lowercase: true },
-    part: { type: Number, required: true, min: 1, max: 5 },
+    part: {
+        type: mongoose_1.Schema.Types.Mixed,
+        required: true,
+        validate: {
+            validator: (v) => v === "Alumni" ||
+                (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 5),
+            message: 'part must be a number from 1 to 5, or "Alumni"',
+        },
+    },
     photo: { type: String, default: null },
     isActive: { type: Boolean, default: true },
     emailNotifications: { type: Boolean, default: true },
-    excludedAnnouncements: [{ type: mongoose_1.Schema.Types.ObjectId, ref: 'Announcement' }],
-    createdAt: { type: Date, default: Date.now }
+    excludedAnnouncements: [{ type: mongoose_1.Schema.Types.ObjectId, ref: "Announcement" }],
+    createdAt: { type: Date, default: Date.now },
 });
-exports.default = mongoose_1.default.model('Student', StudentSchema);
+exports.default = mongoose_1.default.model("Student", StudentSchema);

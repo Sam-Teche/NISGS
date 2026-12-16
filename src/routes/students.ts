@@ -5,11 +5,19 @@ import { imageUpload } from "../middleware/upload";
 
 const router = express.Router();
 
+const normalizePart = (p: unknown): number | "Alumni" =>
+  p === "Alumni" ? "Alumni" : Number(p);
+
+const isValidPart = (v: unknown) =>
+  v === "Alumni" ||
+  (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 5);
+
 // ── Get all students ──
 router.get("/", adminMiddleware, async (req, res) => {
   try {
     const { search, part } = req.query;
     const query: any = {};
+    if (part) query.part = normalizePart(part);
     if (part) query.part = Number(part);
     if (search) {
       const s = String(search).trim();
@@ -49,23 +57,34 @@ router.get("/class/stats", adminMiddleware, async (_req, res) => {
 router.patch("/class/upgrade", adminMiddleware, async (req, res) => {
   try {
     const { fromPart, toPart } = req.body;
-    const from = Number(fromPart);
-    const to = Number(toPart);
-    if (!from || !to || from < 1 || from > 5 || to < 1 || to > 5) {
+    const from = fromPart === "Alumni" ? "Alumni" : Number(fromPart);
+    const to = toPart === "Alumni" ? "Alumni" : Number(toPart);
+
+    const valid = (v: any) =>
+      v === "Alumni" || (Number.isInteger(v) && v >= 1 && v <= 5);
+    if (!valid(from) || !valid(to)) {
       return res
         .status(400)
-        .json({ message: "fromPart and toPart must be between 1 and 5" });
+        .json({ message: "fromPart and toPart must be 1-5 or Alumni" });
     }
-    if (from === to)
+    if (from === "Alumni") {
+      return res
+        .status(400)
+        .json({ message: "Alumni cannot be moved to another part" });
+    }
+    if (from === to) {
       return res
         .status(400)
         .json({ message: "fromPart and toPart must be different" });
+    }
+
     const result = await Student.updateMany(
       { part: from },
       { $set: { part: to } },
     );
+    const label = (v: any) => (v === "Alumni" ? "Alumni" : `Part ${v}`);
     res.json({
-      message: `Moved ${result.modifiedCount} student(s) from Part ${from} to Part ${to}`,
+      message: `Moved ${result.modifiedCount} student(s) from ${label(from)} to ${label(to)}`,
       updated: result.modifiedCount,
     });
   } catch {
@@ -73,36 +92,43 @@ router.patch("/class/upgrade", adminMiddleware, async (req, res) => {
   }
 });
 
+
 // ── UPGRADE ALL classes — MUST be before /:id routes ──
 router.patch("/class/upgrade-all", adminMiddleware, async (req, res) => {
   try {
     const results: string[] = [];
+
+    // Part 5 → Alumni first
+    const grads = await Student.updateMany({ part: 5 }, { $set: { part: "Alumni" } });
+    if (grads.modifiedCount > 0) {
+      results.push(`Part 5 → Alumni: ${grads.modifiedCount} student(s)`);
+    }
+
+    // Then 4→5, 3→4, 2→3, 1→2
     for (let part = 4; part >= 1; part--) {
-      const result = await Student.updateMany(
-        { part },
-        { $set: { part: part + 1 } },
-      );
+      const result = await Student.updateMany({ part }, { $set: { part: part + 1 } });
       if (result.modifiedCount > 0) {
-        results.push(
-          `Part ${part} → Part ${part + 1}: ${result.modifiedCount} student(s)`,
-        );
+        results.push(`Part ${part} → Part ${part + 1}: ${result.modifiedCount} student(s)`);
       }
     }
+
     res.json({ message: "All classes upgraded", details: results });
   } catch {
     res.status(500).json({ message: "Server error" });
   }
 });
 
+
+
 // ── DELETE entire class — MUST be before /:id routes ──
 router.delete("/class/:part", adminMiddleware, async (req, res) => {
   try {
-    const part = Number(req.params.part);
-    if (part < 1 || part > 5)
-      return res.status(400).json({ message: "Invalid part (1–5)" });
+    const part = normalizePart(req.params.part);
+    if (!isValidPart(part))
+      return res.status(400).json({ message: "Invalid part (1–5 or Alumni)" });
     const result = await Student.deleteMany({ part });
     res.json({
-      message: `Deleted ${result.deletedCount} student(s) from Part ${part}`,
+      message: `Deleted ${result.deletedCount} student(s) from ${part === "Alumni" ? "Alumni" : `Part ${part}`}`,
       deleted: result.deletedCount,
     });
   } catch {
@@ -130,9 +156,9 @@ router.post("/bulk", adminMiddleware, async (req, res) => {
         const email = String(s.email || "")
           .trim()
           .toLowerCase();
-        const part = Number(s.part);
+        const part = normalizePart(s.part);
 
-        if (!matricNumber || !surname || !firstName || !email || !part) {
+        if (!matricNumber || !surname || !firstName || !email || !isValidPart(part)) {
           results.errors.push(
             `Skipped row — missing fields: ${matricNumber || "unknown"}`,
           );
@@ -184,7 +210,7 @@ router.post(
         surname: surname.trim(),
         firstName: firstName.trim(),
         email: email.trim().toLowerCase(),
-        part: Number(part),
+        part: normalizePart(part),
         photo: req.file ? `/uploads/images/${req.file.filename}` : null,
       });
       res.status(201).json(student);
@@ -202,11 +228,13 @@ router.put(
   async (req, res) => {
     try {
       const update: any = { ...req.body };
+      if (update.part !== undefined) update.part = normalizePart(update.part);
       if (req.file) update.photo = `/uploads/images/${req.file.filename}`;
       if (update.matricNumber)
         update.matricNumber = update.matricNumber.toUpperCase().trim();
       const student = await Student.findByIdAndUpdate(req.params.id, update, {
         new: true,
+        runValidators: true,
       });
       if (!student)
         return res.status(404).json({ message: "Student not found" });
